@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>StationScope: Explore Toronto, One Station at a Time</title>
+<meta name="claude:search" content="StationScope is an interactive 3D Toronto transit station explorer prototype. Search ten stations, orbit a 3D neighbourhood, click buildings, filter amenity categories and change the radius. It looks like a dark urban-analytics map. Neighbourhood geometry is demonstration data.">
+<style>
+:root{--bg:#f6f5f1;--ink:#14213d;--mut:#5b6678;--line:#d9dbd6;--blue:#3d6a8f;--green:#4f8a6b;--pan:#fbfaf7}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10151d;--ink:#e8ecf2;--mut:#9aa6b8;--line:#2a3340;--pan:#161d28}}
+:root[data-theme="dark"]{--bg:#10151d;--ink:#e8ecf2;--mut:#9aa6b8;--line:#2a3340;--pan:#161d28}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:#0d1219;color:var(--ink);overflow:hidden}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+header{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;display:flex;gap:12px;align-items:center;padding:10px 14px;z-index:5}
+.logo{font-weight:700;letter-spacing:.02em;color:#fff}.logo b{color:#7fc4a0}
+.sw{position:relative;flex:1;max-width:420px}
+input[type=search]{width:100%;padding:9px 12px;border:1px solid #33425a;border-radius:4px;background:rgba(13,18,25,.85);color:#fff;font:inherit}
+#res{position:absolute;top:100%;left:0;right:0;background:var(--pan);border:1px solid var(--line);border-radius:4px;display:none;max-height:260px;overflow:auto}
+#res button{display:block;width:100%;text-align:left;padding:8px 12px;border:0;background:none;color:var(--ink);font:inherit;cursor:pointer}
+#res button:hover{background:var(--line)}
+#hero{position:fixed;left:24px;bottom:calc(32px + env(safe-area-inset-bottom,0px));max-width:480px;color:#fff;z-index:3;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+#hero h1{font-size:clamp(26px,4.5vw,44px);line-height:1.1;margin:0 0 8px}
+#hero p{margin:0 0 14px;color:#cdd6e3}
+.btn{padding:8px 14px;border:1px solid var(--line);background:var(--pan);color:var(--ink);border-radius:4px;font:inherit;cursor:pointer}
+.btn.p{background:var(--blue);border-color:var(--blue);color:#fff}
+#panel{position:fixed;top:60px;left:12px;width:320px;max-height:calc(100% - 80px - env(safe-area-inset-bottom,0px));overflow:auto;background:var(--pan);border:1px solid var(--line);border-radius:4px;padding:14px;z-index:4;display:none}
+#panel h2{margin:0 0 2px;font-size:20px}.mut{color:var(--mut);font-size:12px}
+.tag{display:inline-block;padding:1px 7px;border:1px solid var(--line);border-radius:3px;font-size:12px;margin:2px 3px 2px 0}
+.cats{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.cats button{padding:4px 9px;border:1px solid var(--line);background:none;color:var(--ink);border-radius:3px;cursor:pointer;font:inherit;font-size:12px}
+.cats button.on{background:var(--green);border-color:var(--green);color:#fff}
+.lay label{display:inline-block;margin-right:10px;font-size:13px}
+.note{border-left:3px solid #c08a2e;padding:4px 8px;margin:10px 0;font-size:12px;color:var(--mut)}
+#info{position:fixed;right:12px;top:60px;width:240px;background:var(--pan);border:1px solid var(--line);border-radius:4px;padding:12px;z-index:4;display:none}
+#tools{position:fixed;right:12px;bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:6px;z-index:4}
+#tools .btn{padding:7px 11px}
+#feat{position:fixed;left:0;right:0;bottom:0;display:none}
+@media(max-width:640px){#panel{width:calc(100% - 24px);max-height:45%;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px))}#info{top:60px;width:200px}#tools{bottom:auto;top:110px}#hero{left:14px;right:14px}}
+</style></head><body>
+<canvas id="c"></canvas>
+<header><span class="logo">Station<b>Scope</b></span>
+<div class="sw"><input id="q" type="search" placeholder="Search a station or neighbourhood…" autocomplete="off"><div id="res"></div></div></header>
+<div id="hero"><h1>Explore Toronto, One Station at a Time.</h1>
+<p>Discover the neighbourhoods, amenities, transit connections, and developments surrounding Toronto’s transit network.</p>
+<button class="btn p" id="go">Explore the Map</button></div>
+<div id="panel"></div><div id="info"></div>
+<div id="tools"><button class="btn" id="zi" title="Zoom in">+</button><button class="btn" id="zo" title="Zoom out">−</button><button class="btn" id="tilt">2D</button><button class="btn" id="rst">Reset</button><button class="btn" id="fs">⛶</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const ST=[
+{id:'union',n:'Union Station',la:43.6453,lo:-79.3806,l:['Line 1 Yonge–University','GO Transit / UP Express'],t:'Major interchange',d:1,o:'Toronto’s central transit hub, set among downtown office towers, condominiums and the waterfront. It is the largest and most connected station in the network.'},
+{id:'bloor',n:'Bloor-Yonge Station',la:43.6709,lo:-79.3857,l:['Line 1 Yonge–University','Line 2 Bloor–Danforth'],t:'Subway interchange',d:.85,o:'Interchange of Lines 1 and 2 at one of Toronto’s busiest corners, surrounded by high-rise residential and retail streets.'},
+{id:'eglinton',n:'Eglinton Station',la:43.7059,lo:-79.3985,l:['Line 1 Yonge–University','Line 5 Eglinton (connection)'],t:'Subway station',d:.6,o:'Midtown station at Yonge and Eglinton, a dense mix of apartments, shops and offices.'},
+{id:'finch',n:'Finch Station',la:43.7807,lo:-79.4148,l:['Line 1 Yonge–University'],t:'Terminal station',d:.55,o:'Northern end of the Yonge line, with a large bus terminal and high-rise development along Yonge Street.'},
+{id:'sheppard',n:'Sheppard-Yonge Station',la:43.7615,lo:-79.4111,l:['Line 1 Yonge–University','Line 4 Sheppard'],t:'Subway interchange',d:.7,o:'Interchange between Lines 1 and 4 in North York, ringed by condominium towers.'},
+{id:'kipling',n:'Kipling Station',la:43.637,lo:-79.5359,l:['Line 2 Bloor–Danforth','GO Transit'],t:'Terminal / regional hub',d:.35,o:'Western terminus of Line 2 with bus and GO connections in Etobicoke, among mid-rise and low-rise blocks.'},
+{id:'kennedy',n:'Kennedy Station',la:43.7326,lo:-79.2637,l:['Line 2 Bloor–Danforth','Line 5 Eglinton','GO Transit'],t:'Terminal / interchange',d:.35,o:'Eastern end of Line 2 in Scarborough with connections to the Eglinton line and GO.'},
+{id:'vmc',n:'Vaughan Metropolitan Centre',la:43.7943,lo:-79.5273,l:['Line 1 Yonge–University'],t:'Terminal station',d:.7,o:'Station anchoring a growing urban centre in Vaughan, with newer towers and planned development.'},
+{id:'scarb',n:'Scarborough Centre',la:43.7747,lo:-79.2578,l:['Line 3 Scarborough (see TTC for current status)'],t:'Regional centre',d:.45,o:'Centre of a Scarborough node with the town centre mall, civic buildings and towers.'},
+{id:'fairbank',n:'Fairbank Station',la:43.6975,lo:-79.4505,l:['Line 5 Eglinton (see Metrolinx for status)'],t:'LRT station',d:.3,o:'Station on the Eglinton Crosstown corridor in a residential area of mid- and low-rise buildings.'}];
+const CAT={Food:0xe0a458,Grocery:0x8cc084,School:0x6c8ebf,Park:0x4f8a6b,Health:0xd4706a};
+const $=s=>document.querySelector(s);
+const R=new THREE.WebGLRenderer({canvas:$('#c'),antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));
+const sc=new THREE.Scene();sc.background=new THREE.Color(0x0d1219);sc.fog=new THREE.Fog(0x0d1219,500,1500);
+const cam=new THREE.PerspectiveCamera(50,1,1,4000);
+sc.add(new THREE.HemisphereLight(0xbcd0e8,0x1a2230,.9));const dl=new THREE.DirectionalLight(0xffffff,.8);dl.position.set(300,500,200);sc.add(dl);
+let W=new THREE.Group();sc.add(W);
+let cur=null,cat=null,rad=700,bl=[],pois=[],tr=null,sel=null;
+const V={th:.7,ph:1,di:900},G={th:.7,ph:1,di:900};let auto=true;
+function hash(a,b,s){let x=Math.sin(a*127.1+b*311.7+s*74.7)*43758.5453;return x-Math.floor(x)}
+function build(st){
+ W.remove(...W.children);bl=[];pois=[];const s=st.la*1000|0,mats={};
+ const gm=new THREE.Mesh(new THREE.PlaneGeometry(3000,3000),new THREE.MeshLambertMaterial({color:0x151c27}));gm.rotation.x=-Math.PI/2;W.add(gm);
+ for(let i=-10;i<=10;i++)for(let j=-10;j<=10;j++){
+  const cx=i*90,cz=j*90,dist=Math.hypot(cx,cz);if(dist>rad)continue;
+  const r=hash(i,j,s);
+  if(r<.1&&dist>120){const p=new THREE.Mesh(new THREE.BoxGeometry(66,1,66),new THREE.MeshLambertMaterial({color:0x2f5d48}));p.position.set(cx,.5,cz);p.userData={k:'Park'};W.add(p);bl.push(p);continue}
+  for(let a=0;a<2;a++)for(let b=0;b<2;b++){
+   const q=hash(i*2+a,j*2+b,s+3),f=Math.max(.15,1-dist/900);
+   const h=6+Math.pow(q,2.2)*(25+st.d*190)*f+(dist<100?st.d*30:0);
+   const m=new THREE.Mesh(new THREE.BoxGeometry(32,h,32),new THREE.MeshLambertMaterial({color:new THREE.Color().setHSL(.58,.18,.3+q*.2),transparent:true}));
+   m.position.set(cx+(a?19:-19),h/2,cz+(b?19:-19));m.userData={k:'Building',h};W.add(m);bl.push(m)}}
+ tr=new THREE.Mesh(new THREE.BoxGeometry(rad*2,1.6,5),new THREE.MeshBasicMaterial({color:0x7fc4a0}));tr.position.y=1;tr.rotation.y=st.la%1>.7?.8:.2;W.add(tr);
+ const sm=new THREE.Mesh(new THREE.CylinderGeometry(14,14,10,32),new THREE.MeshBasicMaterial({color:0x7fc4a0}));sm.position.y=5;sm.userData={k:'Station'};W.add(sm);bl.push(sm);
+ const ks=Object.keys(CAT);
+ for(let n=0;n<30;n++){const an=hash(n,1,s)*6.28,d=40+hash(n,2,s)*(rad-60),k=ks[n%5];
+  const p=new THREE.Mesh(new THREE.SphereGeometry(6,12,12),new THREE.MeshBasicMaterial({color:CAT[k],transparent:true}));
+  p.position.set(Math.cos(an)*d,Math.max(22,0)+12,Math.sin(an)*d);p.userData={k:'POI',c:k,d:Math.round(d*1.3)};W.add(p);pois.push(p)}
+ vis();}
+function vis(){const L=lay();bl.forEach(m=>{m.visible=m.userData.k==='Station'||L.b;m.material.opacity=cat?.25:1});
+ pois.forEach(p=>{p.visible=L.p;p.material.opacity=!cat||p.userData.c===cat?1:.12;p.scale.setScalar(!cat||p.userData.c===cat?1:.6)});if(tr)tr.visible=L.t}
+function lay(){return{b:!$('#lb')||$('#lb').checked,p:!$('#lp')||$('#lp').checked,t:!$('#lt')||$('#lt').checked}}
+function sel_(st){cur=st;cat=null;build(st);auto=false;G.ph=.95;G.di=rad*1.3;G.th=.7;
+ $('#hero').style.display='none';const P=$('#panel');P.style.display='block';$('#info').style.display='none';
+ P.innerHTML=`<h2>${st.n}</h2><div class="mut">${st.t} · ${st.la.toFixed(4)}, ${st.lo.toFixed(4)}</div>
+ <div style="margin:8px 0">${st.l.map(x=>`<span class="tag">${x}</span>`).join('')}</div><p>${st.o}</p>
+ <div class="note">Building shapes, heights and amenity markers are <b>demonstration data</b> placed around the real station coordinates. They are not surveyed buildings or real businesses. The production version loads OpenStreetMap, City of Toronto building footprints and GTFS.</div>
+ <b>Neighbourhood explorer</b><div class="cats" id="cats">${Object.keys(CAT).map(k=>`<button data-k="${k}"><span style="color:#${CAT[k].toString(16).padStart(6,'0')}">●</span> ${k}</button>`).join('')}</div>
+ <div class="lay"><label><input type="checkbox" id="lb" checked> Buildings</label><label><input type="checkbox" id="lp" checked> Amenities</label><label><input type="checkbox" id="lt" checked> Track</label></div>
+ <div style="margin-top:10px">Radius: <b id="rv">${rad}</b> m<input type="range" id="rr" min="300" max="900" step="100" value="${rad}" style="width:100%"></div>`;
+ $('#cats').onclick=e=>{const b=e.target.closest('button');if(!b)return;cat=cat===b.dataset.k?null:b.dataset.k;document.querySelectorAll('#cats button').forEach(x=>x.classList.toggle('on',x.dataset.k===cat));vis()};
+ document.querySelectorAll('.lay input').forEach(x=>x.onchange=vis);
+ $('#rr').oninput=e=>{rad=+e.target.value;$('#rv').textContent=rad;build(cur);G.di=rad*1.3}}
+// search
+const q=$('#q'),res=$('#res');
+q.oninput=()=>{const v=q.value.toLowerCase().trim();const m=ST.filter(s=>!v||s.n.toLowerCase().includes(v));
+ res.style.display=m.length?'block':'none';res.innerHTML=m.map(s=>`<button data-i="${s.id}">${s.n}<span class="mut"> · ${s.l[0]}</span></button>`).join('')};
+q.onfocus=q.oninput;
+res.onclick=e=>{const b=e.target.closest('button');if(b){sel_(ST.find(s=>s.id===b.dataset.i));q.value='';res.style.display='none';q.blur()}};
+$('#go').onclick=()=>sel_(ST[0]);
+// controls
+let drag=null,moved=0;const cv=$('#c');
+cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];moved=0;auto=false;cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1];moved+=Math.abs(dx)+Math.abs(dy);G.th-=dx*.005;G.ph=Math.min(1.5,Math.max(.05,G.ph-dy*.004));drag=[e.clientX,e.clientY]};
+cv.onpointerup=e=>{drag=null;if(moved<6)pick(e)};
+cv.onwheel=e=>{e.preventDefault();G.di=Math.min(2500,Math.max(60,G.di*(1+e.deltaY*.001)))};
+$('#zi').onclick=()=>G.di=Math.max(60,G.di*.75);$('#zo').onclick=()=>G.di=Math.min(2500,G.di*1.33);
+$('#tilt').onclick=function(){const flat=G.ph<.2;G.ph=flat?.95:.02;this.textContent=flat?'2D':'3D'};
+$('#rst').onclick=()=>{G.th=.7;G.ph=.95;G.di=cur?rad*1.3:900};
+$('#fs').onclick=()=>{try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()}catch(e){}};
+const ray=new THREE.Raycaster(),mv=new THREE.Vector2();
+function pick(e){if(!cur)return;mv.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mv,cam);
+ const h=ray.intersectObjects([...bl.filter(m=>m.visible),...pois.filter(p=>p.visible)])[0];const I=$('#info');
+ if(!h){I.style.display='none';return}const u=h.object.userData;let t='';
+ if(u.k==='Building')t=`<b>Building</b> (demo)<br>Height: ${u.h.toFixed(0)} m<br>Approx. floors: ${Math.round(u.h/3.3)}<div class="mut">Name, address and year are omitted: no verified data.</div>`;
+ else if(u.k==='POI')t=`<b>Sample ${u.c} marker</b><br>Category: ${u.c}<br>Approx. walking distance: ${u.d} m<div class="mut">Placeholder, not a real business.</div>`;
+ else if(u.k==='Park')t='<b>Green space</b> (demo)';else t=`<b>${cur.n}</b><br>${cur.l.join('<br>')}`;
+ I.innerHTML=t;I.style.display='block'}
+function rs(){R.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}addEventListener('resize',rs);rs();
+G.di=900;
+(function loop(){requestAnimationFrame(loop);if(auto)G.th+=.0015;
+ ['th','ph','di'].forEach(k=>V[k]+=(G[k]-V[k])*.08);
+ const sp=Math.sin(V.ph),d=V.di;cam.position.set(Math.sin(V.th)*sp*d,Math.cos(V.ph)*d+1,Math.cos(V.th)*sp*d);cam.lookAt(0,0,0);
+ R.render(sc,cam)})();
+build(ST[0]);rad=700;
+</script></body></html>
